@@ -156,6 +156,56 @@ test("the rendered-vs-source choice belongs to the tab", async ({ page }) => {
   await expect(preview(page).locator("h1")).toHaveText("Alpha");
 });
 
+test("finds text in the rendered preview without offering replace", async ({
+  page,
+}) => {
+  writeFileSync(
+    join(dir, "find.md"),
+    "# Find me\n\nalpha beta alpha\n\n- alpha again\n",
+  );
+  await boot(page);
+  await openFile(page, "find.md");
+  await expect(preview(page).locator("h1")).toHaveText("Find me");
+
+  await page.keyboard.press("ControlOrMeta+f");
+  const bar = page.locator(".weditor__find");
+  await expect(bar).toBeVisible();
+  const input = bar.locator("input");
+  await expect(input).toBeFocused();
+  // Only a query field: replace has no place in a read-only preview.
+  await expect(bar.locator("input")).toHaveCount(1);
+
+  await input.fill("alpha");
+  const hits = preview(page).locator("mark.weditor__findhit");
+  await expect(hits).toHaveCount(3);
+  await expect(bar.locator(".weditor__find-count")).toHaveText("1 / 3");
+  await expect(preview(page).locator("mark.is-active")).toHaveText("alpha");
+
+  await input.press("Enter");
+  await expect(bar.locator(".weditor__find-count")).toHaveText("2 / 3");
+  await input.press("Shift+Enter");
+  await expect(bar.locator(".weditor__find-count")).toHaveText("1 / 3");
+
+  // A query with no hits says so rather than showing "n / 0".
+  await input.fill("zzz");
+  await expect(hits).toHaveCount(0);
+  await expect(bar.locator(".weditor__find-count")).toHaveText("No results");
+
+  // Esc closes the bar and restores the text it wrapped.
+  await input.press("Escape");
+  await expect(bar).toHaveCount(0);
+  await expect(preview(page).locator("mark.weditor__findhit")).toHaveCount(0);
+  await expect(preview(page).locator("p").first()).toHaveText(
+    "alpha beta alpha",
+  );
+
+  // Source mode keeps the editor's own find: the preview bar never appears.
+  await viewRadio(page, "Source").click();
+  await expect(source(page)).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(page.locator(".weditor__find")).toHaveCount(0);
+});
+
 test("renders relative images fetched through the signed API", async ({
   page,
 }) => {

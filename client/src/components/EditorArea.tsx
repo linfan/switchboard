@@ -113,6 +113,71 @@ function basename(path: string): string {
   return path.split("/").pop() || path;
 }
 
+const FIND_HIT_CLASS = "weditor__findhit";
+
+/**
+ * Remove the preview's find highlights, restoring the text they wrapped. The
+ * pane's children are owned by `dangerouslySetInnerHTML` and are opaque to
+ * React, so mutating text nodes here is safe; each parent is normalized so a
+ * later query can match across the boundaries the old highlights cut.
+ */
+function clearFindMarks(marks: HTMLElement[]): void {
+  const parents = new Set<Node>();
+  for (const mark of marks) {
+    const parent = mark.parentNode;
+    if (!parent) continue;
+    parent.replaceChild(document.createTextNode(mark.textContent ?? ""), mark);
+    parents.add(parent);
+  }
+  parents.forEach((p) => p.normalize());
+  marks.length = 0;
+}
+
+/**
+ * Wrap every case-insensitive occurrence of `query` in the rendered pane's text
+ * with a `<mark>`, returned in document order. Only text within one node is
+ * matched: a phrase split by inline markup (say, a link mid-phrase) is not
+ * found — enough for a find bar over a rendered document.
+ */
+function highlightMatches(host: HTMLElement, query: string): HTMLElement[] {
+  const pattern = new RegExp(
+    query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+    "gi",
+  );
+  const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue?.trim()) return NodeFilter.FILTER_REJECT;
+      const parent = node.parentElement;
+      if (parent?.closest("script,style")) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const textNodes: Text[] = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+
+  const marks: HTMLElement[] = [];
+  for (const node of textNodes) {
+    const hits = Array.from(node.data.matchAll(pattern), (m) => ({
+      at: m.index!,
+      len: m[0].length,
+    }));
+    if (hits.length === 0) continue;
+    // Split from the end so the earlier offsets keep pointing at the prefix.
+    const local: HTMLElement[] = [];
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const match = node.splitText(hits[i].at);
+      match.splitText(hits[i].len);
+      const mark = document.createElement("mark");
+      mark.className = FIND_HIT_CLASS;
+      match.parentNode!.insertBefore(mark, match);
+      mark.appendChild(match);
+      local.unshift(mark);
+    }
+    marks.push(...local);
+  }
+  return marks;
+}
+
 type Status = "loading" | "ready" | "binary" | "oversize" | "error";
 
 /** A built diff view (inline `EditorView` or split `MergeView`), normalized. */
@@ -219,6 +284,16 @@ export function EditorArea({
   // Bumped when a disk reload rewrites the active SVG buffer while its preview
   // is already on screen; the preview effect reads the doc again.
   const [svgDocRev, setSvgDocRev] = useState(0);
+  // In-preview find: the bar's visibility and query, the active match (mirrored
+  // for the counter, with a ref for synchronous stepping), and the wraps the
+  // last pass added to the rendered pane.
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const [findTotal, setFindTotal] = useState(0);
+  const findIndexRef = useRef(0);
+  const findMarksRef = useRef<HTMLElement[]>([]);
+  const findInputRef = useRef<HTMLInputElement>(null);
   // The rendered pane's host, for post-processing (image srcs, link targets).
   const mdHostRef = useRef<HTMLDivElement>(null);
   // The SVG preview's scroll container and image, for applying the zoom factor.
@@ -768,6 +843,93 @@ export function EditorArea({
     [],
   );
 
+  /** Make one of the wrapped matches current, and bring it into view. */
+  const activateFind = (i: number) => {
+    const marks = findMarksRef.current;
+    if (!marks[i]) return;
+    marks.forEach((m, j) => m.classList.toggle("is-active", j === i));
+    marks[i].scrollIntoView({ block: "center" });
+    findIndexRef.current = i;
+    setFindIndex(i);
+  };
+
+  /** Step to the previous/next match, wrapping around the ends. */
+  const stepFind = (dir: 1 | -1) => {
+    const total = findMarksRef.current.length;
+    if (total === 0) return;
+    activateFind((findIndexRef.current + dir + total) % total);
+  };
+
+  // The find bar belongs to the preview it was opened on: switching tabs,
+  // leaving the preview, or changing workspaces forgets the query.
+  useEffect(() => {
+    setFindOpen(false);
+    setFindQuery("");
+  }, [workspaceId, key, showMdPreview]);
+
+  // Preview-only Ctrl/Cmd+F. A capture listener runs before the browser's own
+  // find, and the effect only lives while the preview does — source mode keeps
+  // CodeMirror's own find/replace untouched.
+  useEffect(() => {
+    if (!showMdPreview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && findOpen) {
+        e.preventDefault();
+        setFindOpen(false);
+        return;
+      }
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === "f"
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        // Seed from a selection inside the pane, the way find boxes usually do.
+        const sel = window.getSelection();
+        const pane = mdHostRef.current;
+        const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+        const picked =
+          range && pane?.contains(range.commonAncestorContainer)
+            ? (sel?.toString() ?? "")
+            : "";
+        if (picked && !picked.includes("\n")) setFindQuery(picked);
+        setFindOpen(true);
+        findInputRef.current?.focus();
+        findInputRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [showMdPreview, findOpen]);
+
+  // Focus (and select) the query field whenever the bar appears.
+  useEffect(() => {
+    if (!findOpen) return;
+    findInputRef.current?.focus();
+    findInputRef.current?.select();
+  }, [findOpen]);
+
+  // Wrap the query across the rendered pane. A layout effect so the highlights
+  // land before paint; it re-runs when the HTML is replaced (a disk reload, or
+  // another tab's body arriving). Only text is wrapped — the pane stays
+  // non-editable and there is no replace action to offer.
+  useLayoutEffect(() => {
+    clearFindMarks(findMarksRef.current);
+    findIndexRef.current = 0;
+    setFindIndex(0);
+    setFindTotal(0);
+    const host = mdHostRef.current;
+    if (!showMdPreview || !findOpen || !findQuery || !host) return;
+    const found = highlightMatches(host, findQuery);
+    findMarksRef.current = found;
+    if (found.length === 0) return;
+    setFindTotal(found.length);
+    activateFind(0);
+    return () => clearFindMarks(findMarksRef.current);
+  }, [mdHtml, findOpen, findQuery, showMdPreview, key]);
+
   // Watch the ACTIVE edit tab for out-of-app changes: an immediate stat on
   // activation (so a change made while the tab was backgrounded surfaces the
   // moment you switch back), a slow poll while it stays active, and a re-check
@@ -1286,6 +1448,57 @@ export function EditorArea({
       )}
       {status === "oversize" && oversizeNote && (
         <p className="hint">{oversizeNote}</p>
+      )}
+      {showMdPreview && findOpen && (
+        <div className="weditor__find" role="search">
+          <input
+            ref={findInputRef}
+            className="weditor__find-input"
+            placeholder="Find in preview"
+            aria-label="Find in preview"
+            value={findQuery}
+            onChange={(e) => setFindQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                stepFind(e.shiftKey ? -1 : 1);
+              }
+            }}
+          />
+          <span className="weditor__find-count" aria-live="polite">
+            {!findQuery
+              ? ""
+              : findTotal === 0
+                ? "No results"
+                : `${findIndex + 1} / ${findTotal}`}
+          </span>
+          <button
+            className="weditor__find-btn"
+            title="Previous match (Shift+Enter)"
+            aria-label="Previous match"
+            disabled={findTotal === 0}
+            onClick={() => stepFind(-1)}
+          >
+            ↑
+          </button>
+          <button
+            className="weditor__find-btn"
+            title="Next match (Enter)"
+            aria-label="Next match"
+            disabled={findTotal === 0}
+            onClick={() => stepFind(1)}
+          >
+            ↓
+          </button>
+          <button
+            className="weditor__find-btn"
+            title="Close (Esc)"
+            aria-label="Close find"
+            onClick={() => setFindOpen(false)}
+          >
+            ×
+          </button>
+        </div>
       )}
       {/* Editor mounts here; hidden (not unmounted) on binary/error states —
           and while a markdown or SVG tab shows its preview pane instead. */}
