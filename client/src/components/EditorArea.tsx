@@ -41,6 +41,20 @@ const PREVIEW_CAP_KEY = {
   video: "previewMaxVideoBytes",
 } as const;
 
+/**
+ * Text-zoom stops for a tab, in multiples of the editor font size from settings.
+ * The toolbar steps between neighbours; pinch/Ctrl+wheel land on 5% increments.
+ */
+const TEXT_ZOOM_STEPS = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const TEXT_ZOOM_MIN = TEXT_ZOOM_STEPS[0];
+const TEXT_ZOOM_MAX = TEXT_ZOOM_STEPS[TEXT_ZOOM_STEPS.length - 1];
+
+/** Snap a gesture's continuous factor to the 5% grid the readout displays. */
+function quantizeTextZoom(zoom: number): number {
+  const stepped = Math.round(zoom / 0.05) * 0.05;
+  return Math.min(TEXT_ZOOM_MAX, Math.max(TEXT_ZOOM_MIN, stepped));
+}
+
 /** Map a file path's extension to a CodeMirror language extension (or none). */
 function langForPath(path: string): Extension {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
@@ -270,6 +284,12 @@ export function EditorArea({
   const [docPrev, setDocPrev] = useState<Record<string, boolean>>({});
   // Per-tab image preview zoom factors, mirrored from the registry the same way.
   const [zooms, setZooms] = useState<Record<string, number>>({});
+  // Per-tab text zoom factors (1 = 100% of the settings font size), mirrored
+  // the same way so the toolbar readout and the applied size stay in sync.
+  const [textZooms, setTextZooms] = useState<Record<string, number>>({});
+  // The area root, kept as state so the gesture listeners bind once it exists
+  // (it is absent while the empty-state pane is shown).
+  const [areaEl, setAreaEl] = useState<HTMLDivElement | null>(null);
   // The active tab's rendered HTML, or null while no preview is on screen.
   // `for` keys it to the tab so a switch never paints the previous tab's body.
   const [mdHtml, setMdHtml] = useState<{ for: string; html: string } | null>(
@@ -308,6 +328,13 @@ export function EditorArea({
   const mdDocRef = useRef<{ for: string; html: string } | null>(null);
   // Fallback for a tab with no choice of its own yet — its view isn't built.
   const defaultWrap = useStore((s) => s.editorWrapDefault);
+  // Text zoom is a factor over this base, so a settings change rescales every
+  // zoomed tab without resetting its percentage.
+  const editorFontSize = useStore((s) => s.editorFontSize);
+  // Refs the native gesture listener reads without re-binding on every zoom.
+  const textZoomRef = useRef(1);
+  const textSurfaceRef = useRef(false);
+  const applyTextZoomRef = useRef<(zoom: number) => void>(() => {});
   // Drag-to-reorder state: the tab key being dragged, and the one hovered over.
   // A ref mirrors the source key so drag handlers read it synchronously,
   // without waiting for the state update from dragstart to flush.
@@ -340,9 +367,25 @@ export function EditorArea({
     docPrev[k] ?? editors.getDocPreview(workspaceId, k) ?? true;
   const showMdPreview = !!key && isMd && docRendered(key);
   const showSvgPreview = !!key && isSvg && docRendered(key);
+  // Whether a CodeMirror view is on screen, and whether the tab is a text
+  // surface at all — the rendered Markdown pane has no CM view but zooms too.
+  const cmOnScreen =
+    status === "ready" &&
+    !showMdPreview &&
+    !showSvgPreview &&
+    (!media || isSvg);
+  const textSurface = status === "ready" && (cmOnScreen || showMdPreview);
   // Diff tab paths are repo-relative; edit tabs carry absolute paths already.
   const absPath = (p: string) =>
     p.startsWith("/") ? p : `${cwd.replace(/\/+$/, "")}/${p}`;
+  // Each tab's text zoom factor, and the px size it resolves to against the
+  // settings font size. Integer px keeps CodeMirror's cached metrics stable.
+  const textZoomOf = (k: string) =>
+    textZooms[k] ?? editors.getTextZoom(workspaceId, k) ?? 1;
+  const textZoom = key ? textZoomOf(key) : 1;
+  const tabPx = Math.round(editorFontSize * textZoom);
+  textZoomRef.current = textZoom;
+  textSurfaceRef.current = textSurface;
 
   const markDirty = (k: string, d: boolean) => {
     editors.setDirty(workspaceId, k, d);
@@ -585,8 +628,14 @@ export function EditorArea({
         // the view forgets the tab's wrap choice, so hold it across the rebuild.
         const { oldText, newText } = existing.diff;
         const wrap = wrapForTab();
+        // Disposing forgets the tab's zoom; the new layout is the same tab, so
+        // hold it across the rebuild the way the wrap choice is held.
+        const keptZoom = editors.getTextZoom(workspaceId, key);
         editors.disposeTab(workspaceId, key);
         editors.setWrap(workspaceId, key, wrap);
+        if (keptZoom !== undefined) {
+          editors.setTextZoom(workspaceId, key, keptZoom);
+        }
         const built = buildDiffView(oldText, newText, diffLayout, wrap);
         registerDiff(built, { oldText, newText });
         attach(built.dom, built.measure);
@@ -753,6 +802,92 @@ export function EditorArea({
       zooms[key] ?? editors.getZoom(workspaceId, key) ?? 1,
     );
   }, [workspaceId, key, zooms, svgPreview, showSvgPreview]);
+
+  // Apply the active tab's font size before paint. Only the active tab's DOM is
+  // attached, so one variable on the area root covers the CM view and the
+  // rendered-Markdown pane alike; a settings font change rescales it too.
+  useLayoutEffect(() => {
+    areaEl?.style.setProperty("--tab-font-size", `${tabPx}px`);
+  }, [areaEl, tabPx]);
+
+  // Font size is measured by CodeMirror; tell just the visible tab to recompute
+  // its line metrics. The view behind a Markdown preview is display:none, so
+  // measuring it would cache geometry for a zero-layout box.
+  useEffect(() => {
+    if (!key || !cmOnScreen) return;
+    editors.remeasureTab(workspaceId, key);
+  }, [workspaceId, key, cmOnScreen, tabPx]);
+
+  // Trackpad pinch zooms the active text tab. WebKit (the macOS webview) reports
+  // pinch as proprietary gesture* events; Chromium/Firefox map it to wheel with
+  // ctrlKey. Both listeners are non-passive so the webview's own page zoom can
+  // be suppressed while a text surface is on screen.
+  useEffect(() => {
+    if (!areaEl) return;
+    let wheelAcc = 0;
+    let gestureActive = false;
+    let gestureBase = 1;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (!textSurfaceRef.current || gestureActive) return;
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      const delta = Math.max(-120, Math.min(120, e.deltaY * unit));
+      if (!delta) return;
+      // A direction change mid-gesture starts a fresh accumulation.
+      if (Math.sign(delta) !== Math.sign(wheelAcc)) wheelAcc = 0;
+      wheelAcc += delta;
+      while (Math.abs(wheelAcc) >= 40) {
+        const dir = wheelAcc < 0 ? 1 : -1;
+        wheelAcc -= Math.sign(wheelAcc) * 40;
+        applyTextZoomRef.current(textZoomRef.current + dir * 0.05);
+      }
+    };
+
+    const onGestureStart = (e: Event) => {
+      if (!textSurfaceRef.current) return;
+      e.preventDefault();
+      gestureActive = true;
+      gestureBase = textZoomRef.current;
+    };
+    const onGestureChange = (e: Event) => {
+      if (!textSurfaceRef.current) return;
+      e.preventDefault();
+      const scale = (e as Event & { scale?: number }).scale;
+      if (typeof scale !== "number" || !Number.isFinite(scale)) return;
+      applyTextZoomRef.current(gestureBase * scale);
+    };
+    const onGestureEnd = (e: Event) => {
+      if (!textSurfaceRef.current) return;
+      e.preventDefault();
+      gestureActive = false;
+      wheelAcc = 0;
+    };
+
+    areaEl.addEventListener("wheel", onWheel, {
+      passive: false,
+      capture: true,
+    });
+    areaEl.addEventListener("gesturestart", onGestureStart, {
+      passive: false,
+      capture: true,
+    });
+    areaEl.addEventListener("gesturechange", onGestureChange, {
+      passive: false,
+      capture: true,
+    });
+    areaEl.addEventListener("gestureend", onGestureEnd, {
+      passive: false,
+      capture: true,
+    });
+    return () => {
+      areaEl.removeEventListener("wheel", onWheel, true);
+      areaEl.removeEventListener("gesturestart", onGestureStart, true);
+      areaEl.removeEventListener("gesturechange", onGestureChange, true);
+      areaEl.removeEventListener("gestureend", onGestureEnd, true);
+    };
+  }, [areaEl]);
 
   // Post-process the rendered pane: give headings ids so `[x](#x)` TOC links
   // resolve, open links outside the app, and point relative image srcs at
@@ -1024,6 +1159,11 @@ export function EditorArea({
       keys.forEach((k) => delete next[k]);
       return next;
     });
+    setTextZooms((m) => {
+      const next = { ...m };
+      keys.forEach((k) => delete next[k]);
+      return next;
+    });
   };
 
   const closeTab = (k: string) => {
@@ -1104,6 +1244,31 @@ export function EditorArea({
     setZooms((m) => ({ ...m, [k]: 1 }));
   };
 
+  /** Apply a text zoom factor to the active tab and mirror it for the toolbar. */
+  const applyTextZoom = (zoom: number) => {
+    if (!key) return;
+    const next = quantizeTextZoom(zoom);
+    if (Math.abs(next - textZoomOf(key)) < 1e-9) return;
+    editors.setTextZoom(workspaceId, key, next);
+    setTextZooms((m) => ({ ...m, [key]: next }));
+  };
+  applyTextZoomRef.current = applyTextZoom;
+
+  /** The next toolbar stop above/below the current factor. */
+  const nextTextZoom = (cur: number, dir: 1 | -1) => {
+    const above = TEXT_ZOOM_STEPS.find((s) => s > cur + 1e-9);
+    const below = [...TEXT_ZOOM_STEPS].reverse().find((s) => s < cur - 1e-9);
+    return (dir > 0 ? above : below) ?? cur;
+  };
+  const stepTextZoom = (dir: 1 | -1) => {
+    if (!key) return;
+    const cur = textZoomOf(key);
+    const next = nextTextZoom(cur, dir);
+    if (next === cur) return;
+    applyTextZoom(next);
+  };
+  const resetTextZoom = () => applyTextZoom(1);
+
   /**
    * Route a plain click inside the rendered pane. Nothing here may navigate
    * the app itself: external links open a new window, `#anchor` links scroll
@@ -1142,9 +1307,11 @@ export function EditorArea({
   const zoom = key ? imageZoom(key) : 1;
   const canZoomIn = ZOOM_STEPS.some((s) => s > zoom + 1e-9);
   const canZoomOut = ZOOM_STEPS.some((s) => s < zoom - 1e-9);
+  const canTextZoomIn = TEXT_ZOOM_STEPS.some((s) => s > textZoom + 1e-9);
+  const canTextZoomOut = TEXT_ZOOM_STEPS.some((s) => s < textZoom - 1e-9);
 
   return (
-    <div className="weditor__area">
+    <div className="weditor__area" ref={setAreaEl}>
       <div className="weditor__tabbar">
         <div
           className={`weditor__tabs ${dragOverEnd ? "is-dragover-end" : ""}`}
@@ -1324,6 +1491,39 @@ export function EditorArea({
                     aria-label="Zoom in"
                     disabled={!canZoomIn}
                     onClick={() => stepZoom(key, 1)}
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+              {textSurface && key && (
+                <div
+                  className="weditor__seg"
+                  role="group"
+                  aria-label="Text zoom"
+                >
+                  <button
+                    className="weditor__seg-opt"
+                    title="Zoom out text"
+                    aria-label="Zoom out text"
+                    disabled={!canTextZoomOut}
+                    onClick={() => stepTextZoom(-1)}
+                  >
+                    −
+                  </button>
+                  <button
+                    className="weditor__seg-opt weditor__zoom-pct"
+                    title={`Text zoom (${tabPx} px) — click to reset to 100%`}
+                    onClick={resetTextZoom}
+                  >
+                    {Math.round(textZoom * 100)}%
+                  </button>
+                  <button
+                    className="weditor__seg-opt"
+                    title="Zoom in text"
+                    aria-label="Zoom in text"
+                    disabled={!canTextZoomIn}
+                    onClick={() => stepTextZoom(1)}
                   >
                     +
                   </button>

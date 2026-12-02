@@ -345,6 +345,32 @@ export function applyZoom(
 }
 
 /**
+ * Each text tab's font zoom factor, keyed like {@link entries}. 1 is 100% of the
+ * editor font size from settings; the factor belongs to the tab and is forgotten
+ * when it closes, the same way image zoom is. The live font size is applied by
+ * `EditorArea` through a CSS variable, so nothing here touches the DOM.
+ */
+const textZooms = new Map<string, number>();
+
+/** The tab's text zoom factor, or `undefined` if it has never been zoomed. */
+export function getTextZoom(
+  workspaceId: string,
+  tabKey: string,
+): number | undefined {
+  return textZooms.get(mapKey(workspaceId, tabKey));
+}
+
+/** Record a tab's text zoom factor, clamped to the range the toolbar offers. */
+export function setTextZoom(
+  workspaceId: string,
+  tabKey: string,
+  zoom: number,
+): void {
+  if (!Number.isFinite(zoom)) return;
+  textZooms.set(mapKey(workspaceId, tabKey), Math.min(3, Math.max(0.75, zoom)));
+}
+
+/**
  * The tab's preview-vs-source choice for markdown/SVG, or `undefined` if the tab
  * never toggled it (callers apply the preview default themselves).
  */
@@ -402,10 +428,23 @@ export function remeasureAll(): void {
   }
 }
 
+/**
+ * Re-measure one tab after its font size changed. A zoom only restyles the tab
+ * on screen; measuring every live view would also hit detached or
+ * `display:none` ones, whose zero-layout geometry is not worth caching.
+ */
+export function remeasureTab(workspaceId: string, tabKey: string): void {
+  const e = entries.get(mapKey(workspaceId, tabKey));
+  if (!e) return;
+  if (e.measure) e.measure();
+  else e.editor?.requestMeasure();
+}
+
 function destroy(key: string): void {
   wraps.delete(key);
   docPreviews.delete(key);
   zooms.delete(key);
+  textZooms.delete(key);
   const e = entries.get(key);
   if (!e) return;
   if (e.dom.parentElement) {

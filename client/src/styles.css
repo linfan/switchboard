@@ -1388,11 +1388,13 @@ body {
   min-height: 0;
   overflow: hidden;
 }
-/* CodeMirror fills its host and scrolls internally. The font size is driven by
-   a CSS variable so the zoom shortcuts can restyle every editor at once. */
+/* CodeMirror fills its host and scrolls internally. The active tab's size is
+   written to --tab-font-size (settings size × that tab's zoom); the settings
+   variable is the fallback, so the global font shortcut still reaches every
+   editor. Only the active tab's DOM is attached, so this also scopes zoom. */
 .weditor__cm .cm-editor {
   height: 100%;
-  font-size: var(--editor-font-size, 13px);
+  font-size: var(--tab-font-size, var(--editor-font-size, 13px));
 }
 .weditor__cm .cm-scroller {
   overflow: auto;
@@ -1444,7 +1446,9 @@ audio.weditor__media {
   min-height: 0;
   overflow: auto;
   padding: 24px 32px 48px;
-  font-size: 14px;
+  /* Prose sits one px above the code size, as it did at the 14px default; the
+     tab's text zoom scales it with the source view. */
+  font-size: calc(var(--tab-font-size, var(--editor-font-size, 13px)) + 1px);
   line-height: 1.6;
   scrollbar-width: thin;
 }
