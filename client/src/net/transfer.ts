@@ -20,6 +20,7 @@
 
 import type { ServiceRef } from "../store/types";
 import { previewBlobType } from "./media";
+import { assertServiceEnabled } from "./parked";
 import { listDir } from "./rest";
 import { cbFromPin, fromHex, hex, restSignHeaders, sha256 } from "./swbauth";
 import { assetUrl, invoke, isTauri } from "./tauri";
@@ -209,6 +210,7 @@ export async function downloadFiles(
   paths: string[],
   hooks?: TransferHooks,
 ): Promise<BatchOutcome> {
+  assertServiceEnabled(service);
   const files = paths.map((path) => ({ path, name: basename(path) }));
   const dests = await chooseDownloadDests(files);
   if (!dests) {
@@ -366,6 +368,7 @@ export async function downloadArchive(
   dir: string,
   hooks?: TransferHooks,
 ): Promise<BatchOutcome> {
+  assertServiceEnabled(service);
   const name = `${folderName(dir)}.zip`;
   const dest = await chooseArchiveDest(name);
   if (dest === null) {
@@ -406,6 +409,7 @@ export async function downloadFolderFiles(
   max: number,
   hooks?: TransferHooks,
 ): Promise<BatchOutcome> {
+  assertServiceEnabled(service);
   const top = folderName(dir);
 
   if (isTauri) {
@@ -626,6 +630,7 @@ export async function openPreview(
   ext: string,
   mtime: number,
 ): Promise<Preview> {
+  assertServiceEnabled(service);
   const reqPath = withServiceTag(
     `/api/fs/download?path=${encodeURIComponent(path)}`,
     service.tag,
@@ -675,6 +680,7 @@ export async function uploadFiles(
   max: number,
   hooks?: TransferHooks,
 ): Promise<BatchOutcome> {
+  assertServiceEnabled(service);
   if (isTauri) {
     const paths = await pickTauriFiles();
     if (paths.length === 0) return emptyOutcome();
@@ -791,6 +797,7 @@ async function uploadFromBrowser(
 export async function uploadBinaryUpgrade(
   service: ServiceRef,
 ): Promise<boolean> {
+  assertServiceEnabled(service);
   const reqPath = withServiceTag(`/api/admin/upgrade/upload`, service.tag);
   if (isTauri) {
     const src = await pickTauriFile();

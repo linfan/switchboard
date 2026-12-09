@@ -58,6 +58,7 @@ vi.mock("./tauri", () => ({ isTauri: false }));
 vi.mock("./tauriSocket", () => ({ makeTauriWsFactory: vi.fn() }));
 
 import { useStore } from "../store/store";
+import { assertServiceEnabled, ServiceDisabledError } from "./parked";
 import { ConnectionPool } from "./pool";
 import { encode } from "./frame";
 import * as terminals from "./terminals";
@@ -200,5 +201,19 @@ describe("ConnectionPool disabled services", () => {
 
     expect(fake.managers).toHaveLength(2);
     expect(fake.managers[1].started).toBe(true);
+  });
+
+  it("parks the endpoint so REST and transfers refuse it too", () => {
+    const ref = { url: "http://same", token: "t" };
+    useStore.getState().addService({ id: "svc", name: "Service", ...ref });
+    pool = new ConnectionPool();
+    pool.start();
+    expect(() => assertServiceEnabled(ref)).not.toThrow();
+
+    useStore.getState().updateService("svc", { disabled: true });
+    expect(() => assertServiceEnabled(ref)).toThrow(ServiceDisabledError);
+
+    useStore.getState().updateService("svc", { disabled: false });
+    expect(() => assertServiceEnabled(ref)).not.toThrow();
   });
 });

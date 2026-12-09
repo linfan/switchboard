@@ -15,6 +15,7 @@ import type {
 } from "../protocol";
 import type { ServiceRef } from "../store/types";
 import { base64ToBytes } from "./b64";
+import { assertServiceEnabled } from "./parked";
 import { invoke, isTauri } from "./tauri";
 import { cbFromPin, restSignHeaders, sha256 } from "./swbauth";
 import { withServiceTag } from "./url";
@@ -130,6 +131,7 @@ async function apiRequest<T>(
   body?: unknown,
   options: RequestOptions = {},
 ): Promise<T> {
+  assertServiceEnabled(service);
   const base = service.url.replace(/\/+$/, "");
   const target = withServiceTag(path, service.tag);
   const url = `${base}${target}`;
@@ -267,6 +269,7 @@ export async function probeService(
   service: ServiceRef,
   timeoutMs: number = DEFAULT_PROBE_TIMEOUT_MS,
 ): Promise<ProbeResult> {
+  assertServiceEnabled(service);
   const base = service.url.replace(/\/+$/, "");
   const timeoutErr = () =>
     new Error(`Server did not respond within ${timeoutMs / 1000}s.`);

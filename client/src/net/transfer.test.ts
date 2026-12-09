@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServiceRef } from "../store/types";
+import { ServiceDisabledError, setParkedServices } from "./parked";
 import { cbFromPin, fromHex, restSignHeaders, sha256 } from "./swbauth";
 import {
   cancelTransfer,
@@ -480,5 +481,36 @@ describe("joinLocalPath", () => {
     expect(joinLocalPath(String.raw`C:\Users\me`, "a.bin")).toBe(
       String.raw`C:\Users\me\a.bin`,
     );
+  });
+});
+
+describe("parked services", () => {
+  afterEach(() => {
+    setParkedServices([]);
+  });
+
+  it("refuses every transfer entry point without dialing", async () => {
+    setParkedServices([{ url: svc.url, disabled: true }]);
+    mockFetch(() => new Response("", { status: 200 }));
+
+    await expect(downloadFiles(svc, ["/host/a.txt"])).rejects.toThrow(
+      ServiceDisabledError,
+    );
+    await expect(downloadArchive(svc, "/host")).rejects.toThrow(
+      ServiceDisabledError,
+    );
+    await expect(downloadFolderFiles(svc, "/host", 10)).rejects.toThrow(
+      ServiceDisabledError,
+    );
+    await expect(openPreview(svc, "/host/logo.svg", "svg", 7)).rejects.toThrow(
+      ServiceDisabledError,
+    );
+    await expect(uploadFiles(svc, "/host", 10)).rejects.toThrow(
+      ServiceDisabledError,
+    );
+    await expect(uploadBinaryUpgrade(svc)).rejects.toThrow(
+      ServiceDisabledError,
+    );
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
 });

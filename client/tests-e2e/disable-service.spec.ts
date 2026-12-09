@@ -66,9 +66,19 @@ test("Disable parks a service: gray dot, no reconnect, metadata kept; Enable dia
   await expect(page.locator(".dot--online")).toHaveCount(0);
   await expect(service.locator(".dot--disabled")).toBeVisible();
 
+  // A parked service receives nothing at all: browsing one of its workspaces
+  // must not put a single request on the wire, REST included.
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().startsWith(HTTP)) sent.push(request.url());
+  });
+  await page.locator(".workspace__head", { hasText: "proj" }).click();
+  await expect(page.locator(".weditor")).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(sent).toEqual([]);
+
   // Every other surface that reports a link state must say "disabled" rather
   // than call a parked service offline.
-  await page.locator(".workspace__head", { hasText: "proj" }).click();
   await expect(page.locator(".weditor__offline")).toHaveText("disabled");
 
   await service.locator(".service__head").hover();

@@ -8,6 +8,7 @@ import { useStore } from "../store/store";
 import { ConnectionManager, type TrafficSnapshot } from "./connection";
 import { decode } from "./frame";
 import { ServiceHistoryRecovery } from "./history";
+import { setParkedServices } from "./parked";
 import { isTauri } from "./tauri";
 import { makeTauriWsFactory } from "./tauriSocket";
 import * as terminals from "./terminals";
@@ -91,6 +92,9 @@ export class ConnectionPool {
       },
     );
     const sync = (services: ServiceConfig[], settings: Settings) => {
+      // Parked endpoints are refused by the REST and transfer layers too, so a
+      // disabled service receives no traffic at all — not just no WebSocket.
+      setParkedServices(services);
       // A disabled service keeps its entry but holds no connection: leaving it
       // out of `live` tears its manager down (so `stop()` cancels the pending
       // reconnect for good), and the spin-up pass below skips it until it is

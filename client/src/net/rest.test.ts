@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ServiceRef } from "../store/types";
+import { ServiceDisabledError, setParkedServices } from "./parked";
 import { getHistoryPage, listDir, probeService } from "./rest";
 import { cbFromPin, fromHex, restSignHeaders, sha256 } from "./swbauth";
 
@@ -200,5 +201,46 @@ describe("apiRequest", () => {
     controller.abort(new Error("cancelled"));
 
     await expect(pending).rejects.toThrow("cancelled");
+  });
+});
+
+describe("parked services", () => {
+  afterEach(() => {
+    setParkedServices([]);
+  });
+
+  it("refuses a REST call to a parked endpoint without dialing it", async () => {
+    setParkedServices([{ url: svc.url, disabled: true }]);
+    mockFetch(() => new Response("{}", { status: 200 }));
+
+    await expect(listDir(svc, "/tmp")).rejects.toThrow(ServiceDisabledError);
+    expect(fetchCalls()).toHaveLength(0);
+  });
+
+  it("refuses to probe a parked endpoint", async () => {
+    setParkedServices([{ url: svc.url, disabled: true }]);
+    mockFetch(() => new Response("{}", { status: 200 }));
+
+    await expect(probeService(svc)).rejects.toThrow(ServiceDisabledError);
+    expect(fetchCalls()).toHaveLength(0);
+  });
+
+  it("keeps serving the same URL under another TAG", async () => {
+    setParkedServices([{ url: svc.url, tag: "worker-A", disabled: true }]);
+    mockFetch(() => new Response(JSON.stringify({ entries: [] })));
+
+    await expect(listDir({ ...svc, tag: "worker-B" }, "/tmp")).resolves.toEqual(
+      { entries: [] },
+    );
+    expect(fetchCalls()).toHaveLength(1);
+  });
+
+  it("dials again once the service is enabled", async () => {
+    setParkedServices([{ url: svc.url, disabled: true }]);
+    setParkedServices([{ url: svc.url, disabled: false }]);
+    mockFetch(() => new Response(JSON.stringify({ entries: [] })));
+
+    await expect(listDir(svc, "/tmp")).resolves.toEqual({ entries: [] });
+    expect(fetchCalls()).toHaveLength(1);
   });
 });
