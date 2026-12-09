@@ -90,6 +90,19 @@ test("Disable parks a service: gray dot, no reconnect, metadata kept; Enable dia
   );
   await addWorkspace.getByRole("button", { name: "Cancel" }).click();
 
+  // Editing a parked service is blocked up front: Save is dead on arrival and
+  // the dialog says why, rather than failing after a click.
+  await service.locator(".service__head").hover();
+  await service.getByTitle("Service actions").click();
+  await page.getByRole("menuitem", { name: "Edit service" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit hosting service" });
+  await expect(edit.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(edit.locator(".hint").first()).toContainText(
+    "enable it before saving",
+  );
+  await edit.getByRole("button", { name: "Cancel" }).click();
+  expect(sent).toEqual([]);
+
   // The parked state is persisted, so a restart does not dial it either.
   const stored = await page.evaluate(() => {
     const state = JSON.parse(localStorage.getItem("switchboard")!).state;

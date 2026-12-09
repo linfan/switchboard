@@ -29,6 +29,9 @@ export function AddServiceDialog({
   const updateService = useStore((s) => s.updateService);
   const probeTimeoutMs = useStore((s) => s.settings.probeTimeoutMs);
   const editing = service !== undefined;
+  // Nothing may be sent to a parked service, and saving verifies by probing it,
+  // so the dialog refuses up front instead of failing after the click.
+  const parked = service?.disabled === true;
 
   const initial: ServiceAddr = service
     ? parseServiceUrl(service.url)
@@ -49,7 +52,7 @@ export function AddServiceDialog({
   const valid = name.trim() !== "" && host.trim() !== "" && portOk && tagOk;
 
   const submit = async () => {
-    if (!valid || verifying) return;
+    if (!valid || verifying || parked) return;
     const url = buildServiceUrl({ protocol, host, port });
     const svc = {
       name: name.trim(),
@@ -95,7 +98,7 @@ export function AddServiceDialog({
           <button
             type="button"
             className="btn btn--primary"
-            disabled={!valid || verifying}
+            disabled={!valid || verifying || parked}
             onClick={submit}
           >
             {verifying ? "Verifying…" : editing ? "Save" : "Add"}
@@ -170,6 +173,11 @@ export function AddServiceDialog({
           onChange={(e) => setTag(e.target.value)}
         />
       </label>
+      {parked && (
+        <p className="hint">
+          This service is disabled — enable it before saving changes.
+        </p>
+      )}
       <p className={`hint ${tagOk ? "hint--muted" : "hint--error"}`}>
         {editing
           ? "TAG is immutable. To connect to another TAG, create a new service."
