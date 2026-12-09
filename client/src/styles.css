@@ -937,6 +937,9 @@ body {
   font-size: 12px;
   color: #d29922;
 }
+.weditor__offline--disabled {
+  color: var(--fg-dim);
+}
 
 /* Left panel column (fixed) + editor area (fills). */
 .weditor__body {

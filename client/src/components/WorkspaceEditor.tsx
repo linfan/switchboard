@@ -449,7 +449,15 @@ export function WorkspaceEditor({ workspace }: { workspace: Workspace }) {
           <span className="weditor__branch">⎇ {git.branch}</span>
         )}
         <span className="panel__spacer" />
-        {!online && <span className="weditor__offline">offline</span>}
+        {!online && (
+          <span
+            className={`weditor__offline${
+              service?.disabled ? " weditor__offline--disabled" : ""
+            }`}
+          >
+            {service?.disabled ? "disabled" : "offline"}
+          </span>
+        )}
         <div ref={setActionsSlot} className="weditor__actions" />
       </header>
 

@@ -163,8 +163,9 @@ export function AddWorkspaceDialog({
       {error && <p className="hint hint--error">{error}</p>}
       {!online && (
         <p className="hint">
-          This service is offline; connect to browse its folders (you can still
-          type a path).
+          {service.disabled
+            ? "This service is disabled; enable it to browse its folders (you can still type a path)."
+            : "This service is offline; connect to browse its folders (you can still type a path)."}
         </p>
       )}
 

@@ -23,6 +23,9 @@ test.beforeEach(async ({ page }) => {
                 tag: "worker-A",
               },
             ],
+            workspaces: [
+              { id: "pw-ws", serviceId: "pw-svc", name: "proj", cwd: "/tmp" },
+            ],
           },
           version: 0,
         }),
@@ -62,6 +65,20 @@ test("Disable parks a service: gray dot, no reconnect, metadata kept; Enable dia
   await page.waitForTimeout(4000);
   await expect(page.locator(".dot--online")).toHaveCount(0);
   await expect(service.locator(".dot--disabled")).toBeVisible();
+
+  // Every other surface that reports a link state must say "disabled" rather
+  // than call a parked service offline.
+  await page.locator(".workspace__head", { hasText: "proj" }).click();
+  await expect(page.locator(".weditor__offline")).toHaveText("disabled");
+
+  await service.locator(".service__head").hover();
+  await service.getByTitle("Service actions").click();
+  await page.getByRole("menuitem", { name: "Add workspace" }).click();
+  const addWorkspace = page.getByRole("dialog", { name: "Add workspace" });
+  await expect(addWorkspace.locator(".hint")).toContainText(
+    "This service is disabled",
+  );
+  await addWorkspace.getByRole("button", { name: "Cancel" }).click();
 
   // The parked state is persisted, so a restart does not dial it either.
   const stored = await page.evaluate(() => {
