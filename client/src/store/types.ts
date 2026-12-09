@@ -25,6 +25,12 @@ export interface Service extends ServiceRef {
   id: string;
   /** User-facing label. */
   name: string;
+  /**
+   * Parked by the user: the client keeps every piece of metadata (and its
+   * workspaces, tasks and forwards) but holds no connection and never
+   * reconnects until it is enabled again.
+   */
+  disabled?: boolean;
 }
 
 /**

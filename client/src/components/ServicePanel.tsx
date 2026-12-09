@@ -167,6 +167,12 @@ const CONNECTION_LABEL: Record<ConnStatus, string> = {
   offline: "Offline",
 };
 
+/** Tooltip for a status dot, matching the kind the dot is painted with. */
+function dotTitle(kind: string): string {
+  if (kind === "disabled") return "disabled";
+  return kind === "degraded" ? "downlink congested" : kind;
+}
+
 /** Human-readable downlink rate for the degraded-link read-out. */
 function formatRate(bps?: number): string {
   if (bps === undefined) return "unknown";
@@ -251,11 +257,13 @@ export function ServicePanel({ service }: { service: Service }) {
   const rt = useStore((s) => s.runtime[service.id]);
   const portForwards = useStore((s) => s.portForwards);
   const runtimes = useStore((s) => s.portForwardRuntime);
+  const updateService = useStore((s) => s.updateService);
   const [editing, setEditing] = useState<PortForward | null | undefined>(
     undefined,
   );
   const status = rt?.status ?? "offline";
-  const dotKind = rt?.degraded ? "degraded" : status;
+  const disabled = service.disabled === true;
+  const dotKind = disabled ? "disabled" : rt?.degraded ? "degraded" : status;
   const now = useNow(status === "reconnecting");
   const rates = useLinkRates(service.id);
 
@@ -277,10 +285,7 @@ export function ServicePanel({ service }: { service: Service }) {
   return (
     <main className="panel service-panel">
       <header className="panel__header service-panel__header">
-        <span
-          className={`dot dot--${dotKind}`}
-          title={rt?.degraded ? "downlink congested" : status}
-        />
+        <span className={`dot dot--${dotKind}`} title={dotTitle(dotKind)} />
         <div>
           <span className="panel__title">{service.name}</span>
           <span className="service-panel__url">
@@ -289,6 +294,18 @@ export function ServicePanel({ service }: { service: Service }) {
           </span>
         </div>
         <span className="panel__spacer" />
+        <button
+          type="button"
+          className={`btn ${disabled ? "btn--success" : "btn--dark"}`}
+          title={
+            disabled
+              ? "Reconnect to this service"
+              : "Disconnect and stop reconnecting — everything stays saved"
+          }
+          onClick={() => updateService(service.id, { disabled: !disabled })}
+        >
+          {disabled ? "Enable" : "Disable"}
+        </button>
         <button
           type="button"
           className="btn btn--primary"
@@ -307,8 +324,8 @@ export function ServicePanel({ service }: { service: Service }) {
                 className={`service-panel__conn service-panel__conn--${dotKind}`}
               >
                 <span className={`dot dot--${dotKind}`} />
-                {CONNECTION_LABEL[status]}
-                {rt?.degraded && " · downlink congested"}
+                {disabled ? "Disabled" : CONNECTION_LABEL[status]}
+                {!disabled && rt?.degraded && " · downlink congested"}
               </dd>
             </div>
             <div className="service-panel__row">

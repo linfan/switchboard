@@ -240,6 +240,8 @@ function ServiceGroup({ service }: { service: Service }) {
   const selectService = useStore((s) => s.selectService);
   const serviceSelected = useStore((s) => s.selectedServiceId === service.id);
   const status = rt?.status ?? "offline";
+  const disabled = service.disabled === true;
+  const dotKind = disabled ? "disabled" : status;
   const [editing, setEditing] = useState(false);
   const [addingWorkspace, setAddingWorkspace] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
@@ -289,7 +291,7 @@ function ServiceGroup({ service }: { service: Service }) {
         >
           <Caret collapsed={collapsed} />
         </button>
-        <span className={`dot dot--${status}`} title={status} />
+        <span className={`dot dot--${dotKind}`} title={dotKind} />
         <span className="service__name">{service.name}</span>
         <span className="service__spacer" />
         <Menu
@@ -303,6 +305,7 @@ function ServiceGroup({ service }: { service: Service }) {
             { label: "Edit service", onClick: () => setEditing(true) },
             {
               label: "Reconnect now",
+              disabled,
               onClick: () => pool.reconnect(service.id),
             },
             {
@@ -324,7 +327,9 @@ function ServiceGroup({ service }: { service: Service }) {
       </div>
       {status !== "online" && (
         <div className="service__status">
-          {statusLine(status, rt?.lastError, rt?.nextRetryAt)}
+          {disabled
+            ? "disabled"
+            : statusLine(status, rt?.lastError, rt?.nextRetryAt)}
         </div>
       )}
 

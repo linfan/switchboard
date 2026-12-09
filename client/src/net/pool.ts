@@ -21,6 +21,8 @@ interface ServiceConfig {
   token: string;
   tag?: string;
   certFingerprint?: string;
+  /** Parked: holds no connection and must not be dialed. */
+  disabled?: boolean;
 }
 
 /**
@@ -89,7 +91,13 @@ export class ConnectionPool {
       },
     );
     const sync = (services: ServiceConfig[], settings: Settings) => {
-      const live = new Set(services.map((s) => s.id));
+      // A disabled service keeps its entry but holds no connection: leaving it
+      // out of `live` tears its manager down (so `stop()` cancels the pending
+      // reconnect for good), and the spin-up pass below skips it until it is
+      // enabled again.
+      const live = new Set(
+        services.filter((s) => !s.disabled).map((s) => s.id),
+      );
       // Drop managers for removed services. Delete from the map *before*
       // stopping: `mgr.stop()` fires an `onStatus("offline")` that writes to the
       // store, which re-enters this subscriber synchronously. If the manager
@@ -120,7 +128,7 @@ export class ConnectionPool {
       }
       // Spin up managers for new (or just-edited) services.
       for (const svc of services) {
-        if (this.managers.has(svc.id)) continue;
+        if (svc.disabled || this.managers.has(svc.id)) continue;
         this.configs.set(svc.id, configKey(svc, settings));
         const recovery = new ServiceHistoryRecovery(
           svc.id,

@@ -160,3 +160,45 @@ describe("ConnectionPool service TAGs", () => {
     expect(deps.getCursors()).toEqual({ [taskId]: 100 });
   });
 });
+
+describe("ConnectionPool disabled services", () => {
+  it("never dials a service that is already disabled", () => {
+    useStore.getState().addService({
+      id: "svc",
+      name: "Service",
+      url: "http://same",
+      token: "t",
+      disabled: true,
+    });
+    pool = new ConnectionPool();
+    pool.start();
+
+    expect(fake.managers).toHaveLength(0);
+  });
+
+  it("tears the manager down on disable and dials again on enable", () => {
+    useStore.getState().addService({
+      id: "svc",
+      name: "Service",
+      url: "http://same",
+      token: "t",
+    });
+    pool = new ConnectionPool();
+    pool.start();
+    const first = fake.managers[0];
+    expect(first.started).toBe(true);
+
+    useStore.getState().updateService("svc", { disabled: true });
+
+    // The manager is gone for good — `stop()` cancels the pending reconnect, so
+    // nothing is left to dial again until the service is enabled.
+    expect(first.stopped).toBe(true);
+    expect(fake.managers).toHaveLength(1);
+    expect(pool.traffic("svc")).toBeUndefined();
+
+    useStore.getState().updateService("svc", { disabled: false });
+
+    expect(fake.managers).toHaveLength(2);
+    expect(fake.managers[1].started).toBe(true);
+  });
+});

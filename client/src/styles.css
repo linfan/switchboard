@@ -147,6 +147,9 @@ body {
 .dot--offline {
   background: #f85149;
 }
+.dot--disabled {
+  background: var(--fg-dim);
+}
 
 .conv-list {
   list-style: none;
@@ -437,6 +440,17 @@ body {
 .btn--danger {
   border-color: #f85149;
   color: #f85149;
+}
+/* Parking a service: the button reads as inert, matching the gray status dot. */
+.btn--dark {
+  background: #3d3f45;
+  border-color: #4b4d55;
+  color: var(--fg);
+}
+.btn--success {
+  background: #2ea043;
+  border-color: #2ea043;
+  color: #fff;
 }
 .icon-btn {
   display: inline-flex;
@@ -1715,6 +1729,9 @@ mark.weditor__findhit.is-active {
 }
 .service-panel__conn--offline {
   color: #f85149;
+}
+.service-panel__conn--disabled {
+  color: var(--fg-dim);
 }
 .service-panel__traffic {
   display: flex;

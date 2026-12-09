@@ -171,7 +171,9 @@ export class PortForwardCoordinator {
     >();
     for (const forward of portForwards) {
       const service = servicesById.get(forward.serviceId);
-      if (forward.enabled && service) {
+      // A disabled service holds no link to its host, so its forwards have
+      // nothing to dial through: keep the rules, drop the listeners.
+      if (forward.enabled && service && !service.disabled) {
         desired.set(forward.id, {
           forward,
           service,

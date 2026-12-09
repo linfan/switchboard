@@ -195,6 +195,45 @@ describe("PortForwardCoordinator", () => {
     coordinator.stop();
   });
 
+  it("stops the native listener when its service is disabled", async () => {
+    const bridge: PortForwardBridge = {
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+      list: vi.fn(async () => [
+        {
+          id: "f1",
+          localPort: 5433,
+          remotePort: 5432,
+          activeConnections: 1,
+          connected: true,
+          lastError: null,
+          bytesUp: 0,
+          bytesDown: 0,
+        },
+      ]),
+    };
+    const coordinator = new PortForwardCoordinator({
+      bridge,
+      desktop: () => true,
+      pollMs: 60_000,
+    });
+    useStore.getState().addService(service);
+    useStore.getState().addPortForward(forward);
+    coordinator.start();
+    await settle();
+    expect(bridge.start).toHaveBeenCalledTimes(1);
+
+    useStore.getState().updateService(service.id, { disabled: true });
+    await settle();
+
+    expect(bridge.stop).toHaveBeenCalledWith("f1");
+    expect(useStore.getState().portForwardRuntime.f1).toEqual({
+      status: "stopped",
+      activeConnections: 0,
+    });
+    coordinator.stop();
+  });
+
   it("stops a listener whose asynchronous startup outlives the coordinator", async () => {
     let resolveStarted = () => {};
     const started = new Promise<void>((resolve) => {
