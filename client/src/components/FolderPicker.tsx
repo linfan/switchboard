@@ -26,6 +26,7 @@ export function FolderPicker({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [showHidden, setShowHidden] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,6 +55,12 @@ export function FolderPicker({
   }, [path]);
 
   const q = filter.trim().toLowerCase();
+  const entries = listing?.entries ?? [];
+  const shown = entries.filter(
+    (e) =>
+      (showHidden || !e.name.startsWith(".")) &&
+      e.name.toLowerCase().includes(q),
+  );
 
   return (
     <Modal
@@ -81,14 +88,25 @@ export function FolderPicker({
 
         {error && <p className="hint hint--error">{error}</p>}
 
-        <input
-          className="fs-picker__filter"
-          type="text"
-          value={filter}
-          placeholder="Filter…"
-          aria-label="Filter entries"
-          onChange={(e) => setFilter(e.target.value)}
-        />
+        <div className="fs-picker__controls">
+          <input
+            className="fs-picker__filter"
+            type="text"
+            value={filter}
+            placeholder="Filter…"
+            aria-label="Filter entries"
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <button
+            type="button"
+            className={`fs-picker__toggle ${showHidden ? "is-active" : ""}`}
+            aria-pressed={showHidden}
+            title="Show hidden files and folders"
+            onClick={() => setShowHidden((v) => !v)}
+          >
+            Show hidden files
+          </button>
+        </div>
 
         <div className="fs-picker__list">
           <button
@@ -102,31 +120,33 @@ export function FolderPicker({
           {loading && <p className="hint">Loading…</p>}
 
           {!loading &&
-            listing?.entries
-              .filter((e) => e.name.toLowerCase().includes(q))
-              .map((e) =>
-                e.is_dir ? (
-                  <button
-                    key={e.path}
-                    className="fs-row fs-row--dir"
-                    onClick={() => setPath(e.path)}
-                  >
-                    📁 {e.name}
-                  </button>
-                ) : (
-                  <div key={e.path} className="fs-row fs-row--file">
-                    📄 {e.name}
-                  </div>
-                ),
-              )}
+            shown.map((e) =>
+              e.is_dir ? (
+                <button
+                  key={e.path}
+                  className="fs-row fs-row--dir"
+                  onClick={() => setPath(e.path)}
+                >
+                  📁 {e.name}
+                </button>
+              ) : (
+                <div key={e.path} className="fs-row fs-row--file">
+                  📄 {e.name}
+                </div>
+              ),
+            )}
 
-          {!loading && listing?.entries.length === 0 && (
+          {!loading && !!listing && entries.length === 0 && (
             <p className="hint">Empty directory.</p>
           )}
           {!loading &&
-            !!listing?.entries.length &&
-            listing.entries.filter((e) => e.name.toLowerCase().includes(q))
-              .length === 0 && <p className="hint">No matching entries.</p>}
+            !!listing &&
+            entries.length > 0 &&
+            shown.length === 0 && (
+              <p className="hint">
+                {q !== "" ? "No matching entries." : "Only hidden entries."}
+              </p>
+            )}
         </div>
       </div>
     </Modal>

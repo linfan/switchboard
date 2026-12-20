@@ -1,4 +1,10 @@
-import { existsSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -93,5 +99,38 @@ test("a non-existent folder prompts to create it before the workspace is added",
   } finally {
     // Clean up the directory tree the test created on the shared filesystem.
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the folder browser hides dot entries until Show hidden files is enabled", async ({
+  page,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "swb-e2e-hidden-"));
+  mkdirSync(join(dir, ".hidden-dir"));
+  writeFileSync(join(dir, ".hidden-file"), "x");
+  writeFileSync(join(dir, "visible.txt"), "y");
+
+  try {
+    await openAddWorkspace(page);
+    const dialog = page.getByRole("dialog", { name: "Add workspace" });
+    await dialog.getByPlaceholder("/path/to/project").fill(dir);
+    await dialog.getByRole("button", { name: "Browse…" }).click();
+
+    const picker = page.getByRole("dialog", {
+      name: "Choose working directory",
+    });
+    await expect(picker.locator(".fs-picker__path")).toHaveText(dir);
+    await expect(picker.getByText("visible.txt")).toBeVisible();
+    await expect(picker.getByText(".hidden-file")).toHaveCount(0);
+    await expect(picker.getByText(".hidden-dir")).toHaveCount(0);
+
+    const toggle = picker.getByRole("button", { name: "Show hidden files" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(picker.getByText(".hidden-file")).toBeVisible();
+    await expect(picker.getByText(".hidden-dir")).toBeVisible();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

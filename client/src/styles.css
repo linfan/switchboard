@@ -875,7 +875,14 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.fs-picker__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .fs-picker__filter {
+  flex: 1;
+  min-width: 0;
   background: var(--bg);
   color: var(--fg);
   border: 1px solid var(--border);
@@ -883,6 +890,27 @@ body {
   padding: 6px 8px;
   font-size: 13px;
   font-family: inherit;
+}
+.fs-picker__toggle {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  white-space: nowrap;
+}
+.fs-picker__toggle:hover {
+  color: var(--fg);
+  border-color: var(--fg-dim);
+}
+.fs-picker__toggle.is-active {
+  color: var(--fg);
+  border-color: var(--accent);
+  background: rgba(76, 139, 245, 0.16);
 }
 .fs-picker__filter:focus {
   outline: none;
