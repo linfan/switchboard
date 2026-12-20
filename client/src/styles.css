@@ -1145,7 +1145,13 @@ body {
   font-size: 16px;
 }
 .weditor__filter-refresh {
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+.weditor__filter-refresh svg {
+  display: block;
 }
 .weditor__filter-clear:hover,
 .weditor__filter-refresh:hover {

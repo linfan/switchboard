@@ -81,3 +81,11 @@ test("refresh drops the cached rows before the new listing lands", async ({
     release();
   }
 });
+
+test("the refresh button shows a full-sized icon", async ({ page }) => {
+  const icon = refresh(page).locator("svg");
+  await expect(icon).toHaveCount(1);
+  const box = await icon.boundingBox();
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(14);
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(14);
+});
