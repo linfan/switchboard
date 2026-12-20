@@ -5,7 +5,6 @@
 import type {
   FileContent,
   FsListing,
-  FsSearch,
   FsStat,
   GitChange,
   GitCommit,
@@ -377,32 +376,6 @@ export function listDir(
 ): Promise<FsListing> {
   const qs = path ? `?path=${encodeURIComponent(path)}` : "";
   return apiRequest<FsListing>(service, "GET", `/api/fs${qs}`);
-}
-
-/**
- * Recursively search a folder on the host for entry names containing `query`
- * (case-insensitive). Returns the ancestor directories that must be revealed
- * for every match; the host does the walk so large trees don't turn into
- * thousands of client-side listing requests.
- */
-export function searchFiles(
-  service: ServiceRef,
-  path: string,
-  query: string,
-  bounds: { maxDirs: number; maxDepth: number; maxMs: number },
-): Promise<FsSearch> {
-  const qs = new URLSearchParams({
-    path,
-    query,
-    max_dirs: String(bounds.maxDirs),
-    max_depth: String(bounds.maxDepth),
-    max_ms: String(bounds.maxMs),
-  });
-  return apiRequest<FsSearch>(
-    service,
-    "GET",
-    `/api/fs/search?${qs.toString()}`,
-  );
 }
 
 /** Report whether a path exists on the hosting machine and if it's a directory. */

@@ -83,21 +83,6 @@ const GROUPS: { legend: string; hint?: string; fields: Field[] }[] = [
     ],
   },
   {
-    legend: "File tree filter",
-    hint: "Bounds on the scan that reveals matches. Hitting one returns partial results rather than hanging.",
-    fields: [
-      {
-        key: "scanMaxConcurrency",
-        label: "Concurrent listings",
-        scale: 1,
-        unit: "",
-      },
-      { key: "scanMaxDirs", label: "Directory budget", scale: 1, unit: "" },
-      { key: "scanMaxDepth", label: "Maximum depth", scale: 1, unit: "" },
-      { key: "scanTimeBudgetMs", label: "Time budget", scale: 1, unit: "ms" },
-    ],
-  },
-  {
     legend: "Batch file transfers",
     hint: "How many files one upload or download may carry. An upload picker left over its limit transfers nothing; the file tree stops adding to a selection at its limit.",
     fields: [

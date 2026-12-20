@@ -9,7 +9,6 @@ export type { ClientMsg } from "./ClientMsg";
 export type { ServerMsg } from "./ServerMsg";
 export type { FsEntry } from "./FsEntry";
 export type { FsListing } from "./FsListing";
-export type { FsSearch } from "./FsSearch";
 export type { FsStat } from "./FsStat";
 export type { FileContent } from "./FileContent";
 export type { GitInfo } from "./GitInfo";

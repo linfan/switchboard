@@ -16,7 +16,7 @@ use tokio::io::AsyncReadExt;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
 use switchboard_shared::{
-    FileContent, FsListing, FsSearch, FsStat, GitChange, GitCommit, GitDiff, GitFileDiff, GitInfo,
+    FileContent, FsListing, FsStat, GitChange, GitCommit, GitDiff, GitFileDiff, GitInfo,
     GitWorktree, ServiceInfo, TaskInfo,
 };
 
@@ -38,7 +38,6 @@ pub fn router(state: SharedState, require_auth: bool) -> Router {
     let mut api = Router::new()
         .route("/info", get(info))
         .route("/fs", get(list_dir))
-        .route("/fs/search", get(search_dir))
         .route("/fs/stat", get(stat_path))
         .route("/fs/mkdir", post(make_dir))
         .route("/fs/create", post(create_entry))
@@ -109,26 +108,6 @@ struct FsQuery {
 /// List a directory on the hosting machine (for the working-dir folder picker).
 async fn list_dir(Query(q): Query<FsQuery>) -> AppResult<Json<FsListing>> {
     Ok(Json(fs::list_dir(q.path.as_deref())?))
-}
-
-#[derive(Deserialize)]
-struct SearchQuery {
-    path: String,
-    query: String,
-    max_dirs: Option<usize>,
-    max_depth: Option<usize>,
-    max_ms: Option<u64>,
-}
-
-/// Recursively find entries matching `query` under a folder (the workspace
-/// file-tree filter). Returns the ancestor dirs the client must reveal.
-async fn search_dir(Query(q): Query<SearchQuery>) -> AppResult<Json<FsSearch>> {
-    let max_dirs = q.max_dirs.unwrap_or(4000).clamp(1, 200_000);
-    let max_depth = q.max_depth.unwrap_or(32).clamp(0, 512);
-    let max_ms = q.max_ms.unwrap_or(5000).clamp(50, 120_000);
-    Ok(Json(fs::search_dir(
-        &q.path, &q.query, max_dirs, max_depth, max_ms,
-    )?))
 }
 
 /// Report whether a path exists on the host and whether it's a directory

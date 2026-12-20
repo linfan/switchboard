@@ -19,13 +19,15 @@ describe("clampSettings", () => {
   });
 
   it("rounds fractional values to integers", () => {
-    expect(clampSettings({ scanMaxDepth: 7.6 })).toEqual({ scanMaxDepth: 8 });
+    expect(clampSettings({ probeTimeoutMs: 2500.6 })).toEqual({
+      probeTimeoutMs: 2501,
+    });
   });
 
   it("drops keys that are not finite numbers or not settings", () => {
     const patch = {
-      scanMaxDirs: Number.NaN,
-      scanMaxDepth: "12" as unknown as number,
+      probeTimeoutMs: Number.NaN,
+      heartbeatIntervalMs: "12" as unknown as number,
       nonsense: 1,
     };
     expect(clampSettings(patch)).toEqual({});
@@ -53,14 +55,14 @@ describe("withSettingDefaults", () => {
   it("fills in keys a store written by an older build never saved", () => {
     // Only one key persisted: everything else must fall back to its default
     // rather than rehydrating as undefined and reaching a consumer as NaN.
-    const merged = withSettingDefaults({ scanMaxDepth: 4 });
-    expect(merged.scanMaxDepth).toBe(4);
-    expect(merged).toEqual({ ...DEFAULT_SETTINGS, scanMaxDepth: 4 });
+    const merged = withSettingDefaults({ probeTimeoutMs: 4000 });
+    expect(merged.probeTimeoutMs).toBe(4000);
+    expect(merged).toEqual({ ...DEFAULT_SETTINGS, probeTimeoutMs: 4000 });
   });
 
   it("clamps what it does find", () => {
-    expect(withSettingDefaults({ scanMaxDepth: 0 }).scanMaxDepth).toBe(
-      SETTING_BOUNDS.scanMaxDepth.min,
+    expect(withSettingDefaults({ probeTimeoutMs: 0 }).probeTimeoutMs).toBe(
+      SETTING_BOUNDS.probeTimeoutMs.min,
     );
   });
 

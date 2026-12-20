@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import * as editors from "../net/editors";
 import {
@@ -9,7 +16,6 @@ import {
   gitLog,
   listDir,
   renamePath,
-  searchFiles,
   statPath,
 } from "../net/rest";
 import { formatBytes } from "../net/media";
@@ -30,7 +36,6 @@ import type {
   GitCommit,
   GitInfo,
 } from "../protocol";
-import type { Settings } from "../store/settings";
 import { useStore } from "../store/store";
 import {
   tabKey,
@@ -668,12 +673,16 @@ interface TreeActions {
   /** Lower-cased name filter; empty string means no filtering. */
   filter: string;
   /**
-   * While filtering, the set of directory paths that are ancestors of a match
-   * somewhere in their subtree. Such folders are revealed (and force-opened)
-   * even when their own name doesn't match, so matching files nested in
-   * subfolders become reachable.
+   * Whether a folder that is open right now shows a match anywhere below it.
+   * Only folders whose rows are on screen are consulted, so a collapsed folder
+   * never keeps a row alive and nothing off screen is searched.
    */
-  visibleDirs: Set<string>;
+  hasMatchBelow: (dir: string) => boolean;
+  /**
+   * Mirrors a folder's loaded rows into the tree-wide scope the filter reads,
+   * or drops them (`null`) when the folder stops showing them.
+   */
+  reportListing: (path: string, listing: FsListing | null) => void;
   renamingPath: string | null;
   setRenamingPath: (path: string | null) => void;
   /** Path the last reveal landed on, flashed briefly so the jump is visible. */
@@ -695,84 +704,6 @@ interface TreeActions {
    * unnormalized spelling of the same directory.
    */
   onRootListed: (canonical: string) => void;
-}
-
-/** Run `fn`s with at most `max` in flight at once. */
-function makeLimiter(max: number) {
-  let active = 0;
-  const waiting: (() => void)[] = [];
-  return async function run<T>(fn: () => Promise<T>): Promise<T> {
-    if (active >= max) await new Promise<void>((r) => waiting.push(r));
-    active++;
-    try {
-      return await fn();
-    } finally {
-      active--;
-      waiting.shift()?.();
-    }
-  };
-}
-
-/**
- * Walk the tree under `root` and collect the paths of every directory that
- * contains a match (by name) anywhere below it. A match is a file or folder
- * whose name includes `filter`. The returned set holds each matching entry's
- * ancestor directories so the render can reveal the path down to it. Matching
- * folders aren't descended into — the render reveals their whole subtree via
- * `forceShow`.
- *
- * The walk is bounded by the caller's `scan*` settings so a very deep tree or a
- * folder with a huge number of entries can't hang the UI or flood the server
- * with requests.
- */
-async function scanMatches(
-  service: ServiceRef,
-  root: string,
-  filter: string,
-  cancelled: () => boolean,
-  bounds: Settings,
-): Promise<Set<string>> {
-  const dirs = new Set<string>();
-  const listLimited = makeLimiter(bounds.scanMaxConcurrency);
-  const deadline = Date.now() + bounds.scanTimeBudgetMs;
-  let visited = 0;
-  const overBudget = () =>
-    cancelled() || visited >= bounds.scanMaxDirs || Date.now() > deadline;
-
-  async function walk(
-    dir: string,
-    chain: string[],
-    depth: number,
-  ): Promise<void> {
-    if (overBudget()) return;
-    visited++;
-    let listing: FsListing;
-    try {
-      listing = await listLimited(() => listDir(service, dir));
-    } catch {
-      return; // unreadable dir: skip, don't abort the whole scan
-    }
-    if (cancelled()) return;
-    const here = [...chain, dir];
-    const childWalks: Promise<void>[] = [];
-    for (const e of listing.entries) {
-      const matches = e.name.toLowerCase().includes(filter);
-      if (matches) for (const p of here) dirs.add(p);
-      // Descend into non-matching folders to find deeper matches, but stop
-      // queueing work once we hit a bound so we don't build up a huge backlog.
-      if (
-        e.is_dir &&
-        !matches &&
-        depth < bounds.scanMaxDepth &&
-        !overBudget()
-      ) {
-        childWalks.push(walk(e.path, here, depth + 1));
-      }
-    }
-    await Promise.all(childWalks);
-  }
-  await walk(root, [], 0);
-  return dirs;
 }
 
 /**
@@ -846,7 +777,11 @@ function FileTree({
   } | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const [visibleDirs, setVisibleDirs] = useState<Set<string>>(new Set());
+  // The rows every open folder is showing right now. The filter reads its
+  // matches from here, so it can only ever see what the tree already rendered.
+  const [listings, setListings] = useState<ReadonlyMap<string, FsListing>>(
+    new Map(),
+  );
   const [creating, setCreating] = useState<{
     dir: string;
     isDir: boolean;
@@ -870,41 +805,36 @@ function FileTree({
 
   const normFilter = filter.trim().toLowerCase();
 
-  // Recursively search for matches whenever the filter (or the tree) changes.
-  // Debounced so typing doesn't fire a full-tree walk on every keystroke. The
-  // host walks its own filesystem; older hosts without `/api/fs/search` fall
-  // back to the client-side scan below.
-  useEffect(() => {
-    if (normFilter === "") {
-      setVisibleDirs(new Set());
-      return;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      // Bounds are read here rather than subscribed to: a scan keeps the limits
-      // it started with, and editing them shouldn't restart one mid-flight.
-      const bounds = useStore.getState().settings;
-      const fallback = () => {
-        if (cancelled) return;
-        scanMatches(service, root, normFilter, () => cancelled, bounds).then(
-          (dirs) => {
-            if (!cancelled) setVisibleDirs(dirs);
-          },
-        );
-      };
-      searchFiles(service, root, normFilter, {
-        maxDirs: bounds.scanMaxDirs,
-        maxDepth: bounds.scanMaxDepth,
-        maxMs: bounds.scanTimeBudgetMs,
-      }).then((res) => {
-        if (!cancelled) setVisibleDirs(new Set(res.dirs));
-      }, fallback);
-    }, 200);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [service, root, normFilter, refreshKey]);
+  const reportListing = useCallback(
+    (path: string, listing: FsListing | null) => {
+      setListings((prev) => {
+        if (listing === null) {
+          if (!prev.has(path)) return prev;
+          const next = new Map(prev);
+          next.delete(path);
+          return next;
+        }
+        if (prev.get(path) === listing) return prev;
+        const next = new Map(prev);
+        next.set(path, listing);
+        return next;
+      });
+    },
+    [],
+  );
+
+  // A folder holds a match when one of its own rows matches, or when a folder
+  // it is showing does. Folders that aren't open aren't in `listings`, so a
+  // collapsed subtree contributes nothing and is never searched.
+  const hasMatchBelow = (dir: string): boolean => {
+    const listing = listings.get(dir);
+    if (!listing) return false;
+    return listing.entries.some(
+      (e) =>
+        e.name.toLowerCase().includes(normFilter) ||
+        (e.is_dir && hasMatchBelow(e.path)),
+    );
+  };
 
   // Reveal request from the editor toolbar: drop any filter that would hide the
   // row, then scroll it into view. Expanded ancestors only render their rows
@@ -941,11 +871,10 @@ function FileTree({
     setCapNote(null);
   }, [root, refreshKey]);
 
-  // A workspace's folder can be edited in place; the old root's filter text and
-  // revealed matches no longer describe the tree being shown.
+  // A workspace's folder can be edited in place; the old root's filter text no
+  // longer describes the tree being shown.
   useEffect(() => {
     setFilter("");
-    setVisibleDirs(new Set());
   }, [root]);
 
   // A cap lowered from the settings panel retires the picks that no longer fit.
@@ -993,7 +922,8 @@ function FileTree({
     refreshKey,
     hardRefresh,
     filter: normFilter,
-    visibleDirs,
+    hasMatchBelow,
+    reportListing,
     renamingPath,
     setRenamingPath,
     creating,
@@ -1218,7 +1148,6 @@ function DirNode({
   name,
   depth,
   isRoot,
-  forceShow,
   actions,
 }: {
   service: ServiceRef;
@@ -1226,17 +1155,12 @@ function DirNode({
   name?: string;
   depth: number;
   isRoot?: boolean;
-  /** True when an ancestor folder matched the filter: show this whole subtree. */
-  forceShow?: boolean;
   actions: TreeActions;
 }) {
   const filtering = actions.filter !== "";
-  // While filtering, force matched subtrees open so their contents are visible
-  // even if the user never expanded them (they revert on clearing the filter).
-  const open =
-    isRoot ||
-    actions.expanded.includes(path) ||
-    (filtering && (!!forceShow || actions.visibleDirs.has(path)));
+  // Filtering never opens anything: a folder shows its rows only when the user
+  // expanded it, so typing a filter can't pull unseen content off the host.
+  const open = isRoot || actions.expanded.includes(path);
   const [listing, setListing] = useState<FsListing | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1252,7 +1176,10 @@ function DirNode({
     // to avoid a flicker after every rename/delete/upload. Done before the
     // `open` guard so a folder refreshed while collapsed can't flash old rows
     // at the next expand.
-    if (unseen && actions.hardRefresh) setListing(null);
+    if (unseen && actions.hardRefresh) {
+      setListing(null);
+      actions.reportListing(path, null);
+    }
     if (!open) return;
     let cancelled = false;
     setLoading(true);
@@ -1262,6 +1189,7 @@ function DirNode({
         if (cancelled) return;
         if (isRoot) actions.onRootListed(l.path);
         setListing(l);
+        actions.reportListing(path, l);
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
@@ -1274,6 +1202,15 @@ function DirNode({
     // of `actions` is rebuilt on every render, so it must stay out of the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, path, service, isRoot, actions.refreshKey, actions.hardRefresh]);
+
+  // The filter's scope is exactly the rows on screen: this folder contributes
+  // its listing only while it is open, and drops it the moment it closes,
+  // changes path or unmounts.
+  const reportListing = actions.reportListing;
+  useEffect(() => {
+    if (!open) return;
+    return () => reportListing(path, null);
+  }, [open, path, reportListing]);
 
   const indent = { paddingLeft: `${depth * 12 + 8}px` };
 
@@ -1347,14 +1284,15 @@ function DirNode({
       )}
       {open &&
         listing?.entries.map((e) => {
-          // Filter rule: keep a matching name; a matched folder keeps all of
-          // its content (forceShow cascades down); a non-matching folder is
-          // kept when it holds a match deeper in its subtree (visibleDirs);
-          // everything else is hidden.
-          const matches = e.name.toLowerCase().includes(actions.filter);
-          const revealDir = e.is_dir && actions.visibleDirs.has(e.path);
-          if (filtering && !forceShow && !matches && !revealDir) return null;
-          const childForceShow = forceShow || (filtering && matches);
+          // Filter rule: a row stays when its own name matches, or when it is a
+          // folder that is open right now and shows a match below it. A
+          // collapsed folder has no rows to search, so it never keeps a row
+          // alive — and nothing is fetched to find out.
+          if (filtering) {
+            const matches = e.name.toLowerCase().includes(actions.filter);
+            const holdsMatch = e.is_dir && actions.hasMatchBelow(e.path);
+            if (!matches && !holdsMatch) return null;
+          }
           return e.is_dir ? (
             <DirNode
               key={e.path}
@@ -1362,7 +1300,6 @@ function DirNode({
               path={e.path}
               name={e.name}
               depth={depth + 1}
-              forceShow={childForceShow}
               actions={actions}
             />
           ) : (

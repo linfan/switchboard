@@ -39,12 +39,6 @@ export interface Settings {
   /** How long verifying a service in the add/edit dialog may take. */
   probeTimeoutMs: number;
 
-  // --- file-tree filter scan ------------------------------------------------
-  scanMaxConcurrency: number;
-  scanMaxDirs: number;
-  scanMaxDepth: number;
-  scanTimeBudgetMs: number;
-
   // --- batch file transfers (files) -----------------------------------------
   /** How many files one upload may pick. */
   uploadMaxFiles: number;
@@ -63,14 +57,6 @@ export const DEFAULT_SETTINGS: Settings = {
   heartbeatTimeoutMs: DEFAULT_HEARTBEAT.timeoutMs,
   handshakeTimeoutMs: DEFAULT_HANDSHAKE.timeoutMs,
   probeTimeoutMs: DEFAULT_PROBE_TIMEOUT_MS,
-
-  // Bounds that keep the recursive filter scan from choking on a huge project.
-  // Hitting any of them just stops descending (partial results are fine — the
-  // user can narrow the filter); the scan never blocks or fans out unbounded.
-  scanMaxConcurrency: 8, // simultaneous directory listings
-  scanMaxDirs: 4000, // total directories read before giving up
-  scanMaxDepth: 32, // nesting levels to descend
-  scanTimeBudgetMs: 5000, // wall-clock ceiling for the whole scan
 
   uploadMaxFiles: DEFAULT_MAX_UPLOAD_FILES,
   downloadMaxFiles: DEFAULT_MAX_DOWNLOAD_FILES,
@@ -98,8 +84,8 @@ const MB = 1024 * 1024;
 /**
  * Accepted range per setting. The form uses these to label and validate fields,
  * and {@link clampSettings} enforces them on write so a value that could wedge
- * the app (a zero-length heartbeat, an unbounded scan) can never be persisted —
- * including by hand-editing the store file.
+ * the app (a zero-length heartbeat, an unbounded preview) can never be
+ * persisted — including by hand-editing the store file.
  */
 export const SETTING_BOUNDS: Record<
   keyof Settings,
@@ -115,11 +101,6 @@ export const SETTING_BOUNDS: Record<
   heartbeatTimeoutMs: { min: 1000, max: 120_000 },
   handshakeTimeoutMs: { min: 1000, max: 120_000 },
   probeTimeoutMs: { min: 1000, max: 120_000 },
-
-  scanMaxConcurrency: { min: 1, max: 64 },
-  scanMaxDirs: { min: 100, max: 100_000 },
-  scanMaxDepth: { min: 1, max: 256 },
-  scanTimeBudgetMs: { min: 500, max: 120_000 },
 
   // At least one file each, or the actions disappear. The ceiling keeps a batch
   // within a scrollable progress strip and a queue the host tolerates.

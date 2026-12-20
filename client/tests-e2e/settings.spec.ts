@@ -46,12 +46,12 @@ test("Cancel discards edits", async ({ page }) => {
   await page.goto("/");
 
   let dialog = await open(page);
-  const before = await field(dialog, "Directory budget").inputValue();
-  await field(dialog, "Directory budget").fill("999");
+  const before = await field(dialog, "Max files per download").inputValue();
+  await field(dialog, "Max files per download").fill("999");
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
   dialog = await open(page);
-  await expect(field(dialog, "Directory budget")).toHaveValue(before);
+  await expect(field(dialog, "Max files per download")).toHaveValue(before);
 });
 
 test("blocks Save on an out-of-range value", async ({ page }) => {
@@ -59,11 +59,11 @@ test("blocks Save on an out-of-range value", async ({ page }) => {
 
   const dialog = await open(page);
   const save = dialog.getByRole("button", { name: "Save" });
-  await field(dialog, "Maximum depth").fill("0"); // below its minimum of 1
+  await field(dialog, "Max files per upload").fill("0"); // below its minimum of 1
   await expect(save).toBeDisabled();
   await expect(dialog.locator(".hint--error")).toBeVisible();
 
-  await field(dialog, "Maximum depth").fill("8");
+  await field(dialog, "Max files per upload").fill("8");
   await expect(save).toBeEnabled();
 });
 
