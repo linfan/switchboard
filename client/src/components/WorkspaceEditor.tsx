@@ -941,6 +941,13 @@ function FileTree({
     setCapNote(null);
   }, [root, refreshKey]);
 
+  // A workspace's folder can be edited in place; the old root's filter text and
+  // revealed matches no longer describe the tree being shown.
+  useEffect(() => {
+    setFilter("");
+    setVisibleDirs(new Set());
+  }, [root]);
+
   // A cap lowered from the settings panel retires the picks that no longer fit.
   useEffect(() => {
     if (selection.paths.size <= downloadMaxFiles) return;

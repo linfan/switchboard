@@ -829,6 +829,31 @@ describe("workspace editor selection", () => {
     expect(useStore.getState().sidebarWidth).toBe(320);
   });
 
+  it("updateWorkspace keeps state on rename and resets editor view on cwd change", () => {
+    const st = useStore.getState();
+    const ws = st.addWorkspace({ serviceId: "s1", name: "W", cwd: "/a" });
+    st.patchEditorState(ws, {
+      expandedDirs: ["/a/sub"],
+      openTabs: [{ path: "/a/f", mode: "edit" }],
+      activeTab: "edit::/a/f",
+    });
+
+    st.updateWorkspace(ws, { name: "Renamed" });
+    expect(
+      useStore.getState().workspaces.find((w) => w.id === ws),
+    ).toMatchObject({ name: "Renamed", cwd: "/a" });
+    expect(useStore.getState().editorState[ws].openTabs).toHaveLength(1);
+
+    st.updateWorkspace(ws, { cwd: "/b" });
+    expect(useStore.getState().workspaces.find((w) => w.id === ws)?.cwd).toBe(
+      "/b",
+    );
+    expect(useStore.getState().editorState[ws]).toEqual({
+      expandedDirs: [],
+      openTabs: [],
+    });
+  });
+
   it("removeWorkspace drops its editor state and clears selection", () => {
     const st = useStore.getState();
     const ws = st.addWorkspace({ serviceId: "s1", name: "W", cwd: "/w" });

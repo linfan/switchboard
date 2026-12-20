@@ -443,11 +443,28 @@ export const useStore = create<AppState>()(
       },
 
       updateWorkspace: (id, patch) =>
-        set((s) => ({
-          workspaces: s.workspaces.map((w) =>
-            w.id === id ? { ...w, ...patch } : w,
-          ),
-        })),
+        set((s) => {
+          const current = s.workspaces.find((w) => w.id === id);
+          const cwdChanged =
+            current !== undefined &&
+            patch.cwd !== undefined &&
+            patch.cwd !== current.cwd;
+          return {
+            workspaces: s.workspaces.map((w) =>
+              w.id === id ? { ...w, ...patch } : w,
+            ),
+            // Paths in the editor state (tabs, expanded folders, selected
+            // commit) belong to the old root; start the workspace's view fresh.
+            ...(cwdChanged
+              ? {
+                  editorState: {
+                    ...(s.editorState ?? {}),
+                    [id]: { expandedDirs: [], openTabs: [] },
+                  },
+                }
+              : {}),
+          };
+        }),
 
       removeWorkspace: (id) =>
         set((s) => {

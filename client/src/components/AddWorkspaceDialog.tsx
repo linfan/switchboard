@@ -1,30 +1,37 @@
 import { useState } from "react";
 
+import * as editors from "../net/editors";
 import { makeDir, statPath } from "../net/rest";
 import { useStore } from "../store/store";
-import type { Service } from "../store/types";
+import type { Service, Workspace } from "../store/types";
 import { FolderPicker } from "./FolderPicker";
 import { Modal } from "./Modal";
 
 /**
- * Create a workspace (a named work folder) under a service. The folder is chosen
- * against the *hosting machine's* filesystem via `FolderPicker`; tasks created
- * under the workspace inherit this `cwd` without re-prompting.
+ * Create or edit a workspace (a named work folder) under a service. The folder
+ * is chosen against the *hosting machine's* filesystem via `FolderPicker`;
+ * tasks created under the workspace inherit this `cwd` without re-prompting.
+ * Editing is purely client-side metadata: running tasks stay where they were
+ * launched, while the file view and future tasks pick up the new folder.
  */
 export function AddWorkspaceDialog({
   service,
+  workspace,
   onClose,
 }: {
   service: Service;
+  workspace?: Workspace;
   onClose: () => void;
 }) {
   const addWorkspace = useStore((s) => s.addWorkspace);
+  const updateWorkspace = useStore((s) => s.updateWorkspace);
   const selectWorkspace = useStore((s) => s.selectWorkspace);
   const workspaces = useStore((s) => s.workspaces);
   const online = useStore((s) => s.runtime[service.id]?.status === "online");
+  const editing = workspace !== undefined;
 
-  const [name, setName] = useState("");
-  const [cwd, setCwd] = useState("");
+  const [name, setName] = useState(workspace?.name ?? "");
+  const [cwd, setCwd] = useState(workspace?.cwd ?? "");
   const [showPicker, setShowPicker] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -34,6 +41,16 @@ export function AddWorkspaceDialog({
 
   // Commit the workspace to the store and jump into its editor.
   const commit = (n: string, dir: string) => {
+    if (workspace) {
+      const cwdChanged = dir !== workspace.cwd;
+      if (cwdChanged) editors.dispose(workspace.id);
+      updateWorkspace(
+        workspace.id,
+        cwdChanged ? { name: n, cwd: dir, worktree: undefined } : { name: n },
+      );
+      onClose();
+      return;
+    }
     const id = addWorkspace({ serviceId: service.id, name: n, cwd: dir });
     selectWorkspace(id);
     onClose();
@@ -44,7 +61,8 @@ export function AddWorkspaceDialog({
     const dir = cwd.trim();
     if (n === "" || dir === "" || busy) return;
     const dup = workspaces.some(
-      (w) => w.serviceId === service.id && w.cwd === dir,
+      (w) =>
+        w.id !== workspace?.id && w.serviceId === service.id && w.cwd === dir,
     );
     if (dup) {
       setError("A workspace for this folder already exists on this service.");
@@ -103,7 +121,7 @@ export function AddWorkspaceDialog({
 
   return (
     <Modal
-      title="Add workspace"
+      title={editing ? "Edit workspace" : "Add workspace"}
       onClose={onClose}
       onSubmit={submit}
       dismissOnScrimClick={false}
@@ -123,7 +141,7 @@ export function AddWorkspaceDialog({
             disabled={!valid || busy}
             onClick={submit}
           >
-            {busy ? "Checking…" : "Add"}
+            {busy ? "Checking…" : editing ? "Save" : "Add"}
           </button>
         </>
       }

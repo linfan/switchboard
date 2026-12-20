@@ -401,6 +401,7 @@ function WorkspaceGroup({
     s.services.find((sv) => sv.id === workspace.serviceId),
   );
   const [addingTask, setAddingTask] = useState(false);
+  const [editingWorkspace, setEditingWorkspace] = useState(false);
   const [creatingWorktree, setCreatingWorktree] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -511,6 +512,10 @@ function WorkspaceGroup({
               disabled: !online,
               onClick: () => setAddingTask(true),
             },
+            {
+              label: "Edit workspace",
+              onClick: () => setEditingWorkspace(true),
+            },
             ...(isWorktree
               ? [
                   {
@@ -555,6 +560,13 @@ function WorkspaceGroup({
           workspaceId={workspace.id}
           cwd={workspace.cwd}
           onClose={() => setAddingTask(false)}
+        />
+      )}
+      {editingWorkspace && service && (
+        <AddWorkspaceDialog
+          service={service}
+          workspace={workspace}
+          onClose={() => setEditingWorkspace(false)}
         />
       )}
       {creatingWorktree && service && (
