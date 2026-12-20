@@ -3,9 +3,11 @@
 //! gated by the bearer token (which grants full PTY/shell access anyway), so no
 //! path is off-limits — the whole tree is navigable from `/`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use switchboard_shared::{FsEntry, FsListing, FsStat};
+use switchboard_shared::{FsEntry, FsListing, FsSearch, FsStat};
 
 use crate::error::{AppError, AppResult};
 
@@ -126,6 +128,108 @@ pub fn list_dir(path: Option<&str>) -> AppResult<FsListing> {
         parent: canonical.parent().map(|p| p.to_string_lossy().into_owned()),
         entries,
     })
+}
+
+/// Recursively search `path` for entries whose name contains `query`
+/// (case-insensitive), returning the ancestor directories that lead to each
+/// match. A matching directory stops the descent: the client reveals its whole
+/// subtree once the folder itself matches. Bounds stop early with `truncated`
+/// so a huge or deep tree cannot hang the server.
+pub fn search_dir(
+    path: &str,
+    query: &str,
+    max_dirs: usize,
+    max_depth: usize,
+    max_ms: u64,
+) -> AppResult<FsSearch> {
+    if path.trim().is_empty() {
+        return Err(AppError::BadRequest("missing path".into()));
+    }
+    if query.trim().is_empty() {
+        return Err(AppError::BadRequest("missing search query".into()));
+    }
+    let canonical = canonicalize(Path::new(path))
+        .map_err(|e| AppError::BadRequest(format!("cannot open '{path}': {e}")))?;
+    if !canonical.is_dir() {
+        return Err(AppError::BadRequest(format!(
+            "not a directory: {}",
+            canonical.display()
+        )));
+    }
+
+    let needle = query.to_lowercase();
+    let mut state = SearchState {
+        needle: &needle,
+        max_dirs,
+        max_depth,
+        deadline: Instant::now() + Duration::from_millis(max_ms),
+        visited: 0,
+        truncated: false,
+        chain: Vec::new(),
+        dirs: HashSet::new(),
+    };
+    search_walk(&canonical, 0, &mut state);
+
+    let mut dirs: Vec<String> = state.dirs.into_iter().collect();
+    dirs.sort();
+    Ok(FsSearch {
+        path: canonical.to_string_lossy().into_owned(),
+        dirs,
+        truncated: state.truncated,
+    })
+}
+
+struct SearchState<'a> {
+    needle: &'a str,
+    max_dirs: usize,
+    max_depth: usize,
+    deadline: Instant,
+    visited: usize,
+    truncated: bool,
+    chain: Vec<String>,
+    dirs: HashSet<String>,
+}
+
+fn search_walk(dir: &Path, depth: usize, state: &mut SearchState<'_>) {
+    if state.truncated {
+        return;
+    }
+    if state.visited >= state.max_dirs || Instant::now() >= state.deadline {
+        state.truncated = true;
+        return;
+    }
+    state.visited += 1;
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    state.chain.push(dir.to_string_lossy().into_owned());
+    let mut subdirs = Vec::new();
+    for entry in read.filter_map(Result::ok) {
+        if Instant::now() >= state.deadline {
+            state.truncated = true;
+            break;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let matches = name.to_lowercase().contains(state.needle);
+        if matches {
+            for p in &state.chain {
+                state.dirs.insert(p.clone());
+            }
+        }
+        if file_type.is_dir() && !matches && depth < state.max_depth {
+            subdirs.push(entry.path());
+        }
+    }
+    for sub in subdirs {
+        if state.truncated {
+            break;
+        }
+        search_walk(&sub, depth + 1, state);
+    }
+    state.chain.pop();
 }
 
 /// Where the picker opens when no path is given: the server user's home, else
@@ -464,6 +568,51 @@ mod tests {
 
         // A non-root temp dir always has a parent.
         assert!(listing.parent.is_some());
+    }
+
+    #[test]
+    fn search_returns_ancestor_dirs_for_nested_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        let deep = root.join("src/alpha/beta");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("Needle.txt"), b"x").unwrap();
+        fs::create_dir_all(root.join("other")).unwrap();
+
+        let result = search_dir(root.to_str().unwrap(), "needle", 100, 32, 5000).unwrap();
+        assert!(!result.truncated);
+        assert_eq!(result.path, canonicalize(&root).unwrap().to_string_lossy());
+        let canonical = canonicalize(&root).unwrap();
+        let expected = [
+            canonical.clone(),
+            canonical.join("src"),
+            canonical.join("src/alpha"),
+            canonical.join("src/alpha/beta"),
+        ]
+        .map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(result.dirs, expected);
+    }
+
+    #[test]
+    fn search_stops_descent_at_matching_folder_and_flags_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        let target = root.join("target");
+        fs::create_dir_all(target.join("inner")).unwrap();
+        fs::write(target.join("inner/needle.txt"), b"x").unwrap();
+
+        // The matching folder itself is enough; its subtree is not walked.
+        let result = search_dir(root.to_str().unwrap(), "target", 100, 32, 5000).unwrap();
+        let canonical = canonicalize(&root).unwrap();
+        assert_eq!(result.dirs, vec![canonical.to_string_lossy().into_owned()]);
+
+        // A tiny directory budget cuts the walk short and says so.
+        fs::create_dir_all(root.join("a/b/c")).unwrap();
+        let cut = search_dir(root.to_str().unwrap(), "nothing", 1, 32, 5000).unwrap();
+        assert!(cut.truncated);
+        assert!(cut.dirs.is_empty());
+
+        assert!(search_dir(root.to_str().unwrap(), "   ", 100, 32, 5000).is_err());
     }
 
     #[test]

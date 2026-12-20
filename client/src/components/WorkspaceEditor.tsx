@@ -9,6 +9,7 @@ import {
   gitLog,
   listDir,
   renamePath,
+  searchFiles,
   statPath,
 } from "../net/rest";
 import { formatBytes } from "../net/media";
@@ -869,8 +870,10 @@ function FileTree({
 
   const normFilter = filter.trim().toLowerCase();
 
-  // Recursively scan for matches whenever the filter (or the tree) changes.
-  // Debounced so typing doesn't fire a full-tree walk on every keystroke.
+  // Recursively search for matches whenever the filter (or the tree) changes.
+  // Debounced so typing doesn't fire a full-tree walk on every keystroke. The
+  // host walks its own filesystem; older hosts without `/api/fs/search` fall
+  // back to the client-side scan below.
   useEffect(() => {
     if (normFilter === "") {
       setVisibleDirs(new Set());
@@ -881,11 +884,21 @@ function FileTree({
       // Bounds are read here rather than subscribed to: a scan keeps the limits
       // it started with, and editing them shouldn't restart one mid-flight.
       const bounds = useStore.getState().settings;
-      scanMatches(service, root, normFilter, () => cancelled, bounds).then(
-        (dirs) => {
-          if (!cancelled) setVisibleDirs(dirs);
-        },
-      );
+      const fallback = () => {
+        if (cancelled) return;
+        scanMatches(service, root, normFilter, () => cancelled, bounds).then(
+          (dirs) => {
+            if (!cancelled) setVisibleDirs(dirs);
+          },
+        );
+      };
+      searchFiles(service, root, normFilter, {
+        maxDirs: bounds.scanMaxDirs,
+        maxDepth: bounds.scanMaxDepth,
+        maxMs: bounds.scanTimeBudgetMs,
+      }).then((res) => {
+        if (!cancelled) setVisibleDirs(new Set(res.dirs));
+      }, fallback);
     }, 200);
     return () => {
       cancelled = true;

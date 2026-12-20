@@ -51,6 +51,20 @@ pub struct FsListing {
     pub entries: Vec<FsEntry>,
 }
 
+/// Result of a recursive name search under a workspace folder (REST
+/// `GET /api/fs/search`): the ancestor directories the client must reveal so
+/// every match's full path stays visible in the tree.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "client/src/protocol/")]
+pub struct FsSearch {
+    /// Absolute, canonicalized path that was searched.
+    pub path: String,
+    /// Directory paths that are ancestors of at least one matching entry.
+    pub dirs: Vec<String>,
+    /// True when the walk stopped early at one of its bounds.
+    pub truncated: bool,
+}
+
 /// Existence + type of a path on the hosting machine (REST `GET /api/fs/stat`).
 /// Used before creating a workspace: a missing folder prompts the client to
 /// offer creating it.
@@ -462,6 +476,7 @@ mod tests {
         ServerMsg::export_all().unwrap();
         ClientMsg::export_all().unwrap();
         FsListing::export_all().unwrap();
+        FsSearch::export_all().unwrap();
         FsStat::export_all().unwrap();
         FileContent::export_all().unwrap();
         GitInfo::export_all().unwrap();
